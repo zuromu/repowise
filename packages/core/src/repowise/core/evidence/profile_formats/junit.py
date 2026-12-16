@@ -166,9 +166,11 @@ def _parse(data: bytes, *, junit_only: bool = True) -> ET.Element:
 
 def _cases(element: ET.Element, suite_file: str | None = None) -> Iterator[tuple[ET.Element, str | None]]:
     """Every ``<testcase>`` in document order, with the ``file`` of its nearest suite."""
+    if element.tag == "testsuite":
+        suite_file = element.get("file") or suite_file
     for child in element:
         if child.tag == "testsuite":
-            yield from _cases(child, child.get("file") or suite_file)
+            yield from _cases(child, suite_file)
         elif child.tag == "testcase":
             yield child, suite_file
 

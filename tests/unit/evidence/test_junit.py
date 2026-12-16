@@ -159,6 +159,16 @@ def test_a_case_that_names_its_file_gets_a_path_id() -> None:
     assert entry["classname"] is None
 
 
+def test_a_standalone_suite_names_its_cases_file() -> None:
+    standalone = b"""<testsuite file="test/cart.test.ts"><testcase name="adds" classname="cart suite" time="1"/></testsuite>"""
+    wrapped = b"""<testsuites><testsuite file="test/cart.test.ts"><testcase name="adds" classname="cart suite" time="1"/></testsuite></testsuites>"""
+
+    assert [_doc(data).entries[0]["test_file"] for data in (standalone, wrapped)] == [
+        "test/cart.test.ts",
+        "test/cart.test.ts",
+    ]
+
+
 def test_a_path_classname_is_the_file() -> None:
     (entry,) = _doc(VITEST).entries
 
