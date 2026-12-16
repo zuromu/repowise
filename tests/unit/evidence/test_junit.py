@@ -235,6 +235,43 @@ def test_an_unplaced_test_keeps_its_timing_and_is_counted() -> None:
     )
 
 
+NEXTEST_CART_ONE = b"""<testsuites name="nextest-run">
+    <testsuite name="cart">
+        <testcase name="adds" classname="cart" time="1"/>
+    </testsuite>
+</testsuites>
+"""
+
+NEXTEST_CART_TWO = b"""<testsuites name="nextest-run">
+    <testsuite name="cart">
+        <testcase name="removes" classname="cart" time="1"/>
+    </testsuite>
+</testsuites>
+"""
+
+
+def test_combined_nextest_reports_keep_their_binary_and_are_never_placed() -> None:
+    single = place_test_entries(_doc(NEXTEST_CART_ONE), ["src/cart.rs"])
+    combined = place_test_entries(
+        _doc(junit.combine([NEXTEST_CART_ONE, NEXTEST_CART_TWO])), ["src/cart.rs"]
+    )
+
+    assert [e.get("test_file") for e in single.entries] == [None]
+    assert [e.get("test_file") for e in combined.entries] == [None, None]
+
+
+def test_a_combined_report_keeps_ordinary_classnames() -> None:
+    doc = _doc(junit.combine([NEXTEST_CART_ONE, PYTEST_XUNIT2]))
+
+    assert [e.get("classname") for e in doc.entries] == [
+        None,
+        "tests.test_cart.TestCart",
+        "tests.test_cart.TestCart",
+        "tests.test_cart",
+        "tests.test_cart",
+    ]
+
+
 def test_reports_combine_into_one_run_and_other_xml_is_left_out() -> None:
     combined = junit.combine([SUREFIRE, b"<failsafe-summary result='0'/>", VITEST])
 

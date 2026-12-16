@@ -58,6 +58,8 @@ from .model import wall_time
 _ROOT = re.compile(rb"^(?:<\?xml[^>]*\?>|<!--.*?-->|\s)*<testsuites?[\s>/]", re.S)
 _ROOT_TAGS = ("testsuites", "testsuite")
 _OUTCOME_CHILDREN = (("failure", "failed"), ("error", "error"), ("skipped", "skipped"))
+#: The root name cargo-nextest gives its report, which names test binaries, not modules.
+_NEXTEST_ROOT = "nextest-run"
 
 
 def sniff(head: bytes) -> bool:
@@ -82,7 +84,12 @@ def combine(reports: Iterable[bytes]) -> bytes:
             # A JUnit report never declares one (testng-results.xml does): not a report.
             continue
         if root.tag in _ROOT_TAGS:
-            out.extend(list(root) if root.tag == "testsuites" else [root])
+            if root.tag == "testsuites" and root.get("name") == _NEXTEST_ROOT:
+                # Keep the nextest marker around its cases: a fresh root would
+                # read its binary classnames as module names.
+                ET.SubElement(out, "testsuite", {"name": _NEXTEST_ROOT}).extend(list(root))
+            else:
+                out.extend(list(root) if root.tag == "testsuites" else [root])
     if not len(out):
         raise EvidenceFormatError(
             "no file holds a JUnit XML report (<testsuites> or <testsuite>)",
@@ -98,13 +105,13 @@ def to_v1(data: bytes) -> dict[str, Any]:
     # module path: a crate named like one of its files must not place its tests
     # there, so its cases stay unplaced. Ceiling: Rust tests keep their timing
     # but no file until binary ids map to crate roots.
-    by_binary = root.tag == "testsuites" and root.get("name") == "nextest-run"
+    by_binary = root.tag == "testsuites" and root.get("name") == _NEXTEST_ROOT
     seen_classes: set[str] = set()
     tests: list[dict[str, Any]] = []
-    for case, suite_file in _cases(root):
+    for case, suite_file, case_by_binary in _cases(root, by_binary=by_binary):
         classname = (case.get("classname") or "").strip()
         entry = _entry(case, classname, suite_file)
-        if by_binary:
+        if case_by_binary:
             entry.pop("classname", None)
         entry["first_in_class"] = classname not in seen_classes
         seen_classes.add(classname)
@@ -164,13 +171,20 @@ def _parse(data: bytes, *, junit_only: bool = True) -> ET.Element:
     return root
 
 
-def _cases(element: ET.Element, suite_file: str | None = None) -> Iterator[tuple[ET.Element, str | None]]:
-    """Every ``<testcase>`` in document order, with the ``file`` of its nearest suite."""
+def _cases(
+    element: ET.Element, suite_file: str | None = None, by_binary: bool = False
+) -> Iterator[tuple[ET.Element, str | None, bool]]:
+    """Every ``<testcase>`` in document order, with the ``file`` of its nearest suite
+    and whether a nextest binary names it."""
     for child in element:
         if child.tag == "testsuite":
-            yield from _cases(child, child.get("file") or suite_file)
+            yield from _cases(
+                child,
+                child.get("file") or suite_file,
+                by_binary or child.get("name") == _NEXTEST_ROOT,
+            )
         elif child.tag == "testcase":
-            yield child, suite_file
+            yield child, suite_file, by_binary
 
 
 def _entry(case: ET.Element, classname: str, suite_file: str | None) -> dict[str, Any]:
