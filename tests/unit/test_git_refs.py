@@ -16,6 +16,7 @@ from repowise.core.git_refs import (
     current_branch,
     default_base,
     default_branch,
+    files_by_ref,
     find_path_removal,
     list_branches,
     remote_name,
@@ -174,6 +175,17 @@ class TestChangedFiles:
         assert files == ["feat_one.txt", "feat_two.txt"]
         assert "main_only.txt" not in files
 
+    def test_a_non_ascii_name_is_returned_as_recorded(self, repo: Path) -> None:
+        _run(repo, "checkout", "feat")
+        _commit(repo, "café.py", "unicode\n", "unicode name")
+        _run(repo, "checkout", "main")
+
+        assert changed_files(str(repo), "main", "feat") == [
+            "café.py",
+            "feat_one.txt",
+            "feat_two.txt",
+        ]
+
     def test_the_same_revision_changes_nothing(self, repo: Path) -> None:
         assert changed_files(str(repo), "main", "main") == []
 
@@ -182,6 +194,17 @@ class TestChangedFiles:
 
     def test_a_non_repository_yields_nothing(self, tmp_path: Path) -> None:
         assert changed_files(str(tmp_path / "nowhere_at_all"), "main", "feat") == []
+
+
+class TestFilesByRef:
+    def test_a_non_ascii_name_is_returned_as_recorded(self, repo: Path) -> None:
+        _run(repo, "checkout", "feat")
+        _commit(repo, "café.py", "unicode\n", "unicode name")
+        _run(repo, "checkout", "main")
+
+        assert files_by_ref(str(repo), "main", ["feat"]) == {
+            "feat": frozenset({"café.py", "feat_one.txt", "feat_two.txt"})
+        }
 
 
 class TestAheadBehind:

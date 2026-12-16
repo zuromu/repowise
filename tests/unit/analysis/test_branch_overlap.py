@@ -155,6 +155,23 @@ def test_only_branches_sharing_a_file_appear(repo):
     assert [row.file for row in result.branches[1].rows] == ["shared.py"]
 
 
+def test_a_unicode_filename_overlaps_by_its_real_path(tmp_path):
+    path = tmp_path / "unicode"
+    path.mkdir()
+    _run(path, "init", "-b", "main")
+    _commit(path, "base", {"café.py": "0\n", "other.py": "0\n"}, "2026-03-01T00:00:00+00:00")
+    _run(path, "checkout", "-b", "topic")
+    _commit(path, "topic", {"café.py": "topic\n"}, "2026-03-02T00:00:00+00:00")
+    _run(path, "checkout", "main")
+    _run(path, "checkout", "-b", "feat/x")
+    _commit(path, "ours", {"café.py": "ours\n"}, "2026-03-03T00:00:00+00:00")
+
+    result = _overlap(path, ["café.py"])
+
+    assert [entry.branch for entry in result.branches] == ["topic"]
+    assert [row.file for row in result.branches[0].rows] == ["café.py"]
+
+
 @pytest.fixture
 def fork(tmp_path):
     """A fork behind its upstream, with two upstream branches cut from upstream's trunk."""

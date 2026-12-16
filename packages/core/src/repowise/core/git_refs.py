@@ -303,8 +303,10 @@ def refs_merged_into(repo_path: str, rev: str) -> set[str]:
 def changed_files(repo_path: str, base: str, head: str) -> list[str]:
     """Paths ``head`` changed since it forked from ``base``, sorted and deduped."""
     # Three dots: what head did, not what base did in the meantime.
-    out = _read(repo_path, ["diff", "--name-only", f"{base}...{head}"])
-    return sorted({line.strip() for line in out.splitlines() if line.strip()})
+    # NUL-delimited: with the default core.quotePath git would quote and
+    # octal-escape non-ASCII names, which no longer match the paths on disk.
+    out = _read(repo_path, ["diff", "--name-only", "-z", f"{base}...{head}"])
+    return sorted({path for path in out.split("\0") if path})
 
 
 def _short_ref(name: str) -> str:
@@ -324,17 +326,31 @@ def files_by_ref(repo_path: str, base: str, refs: Sequence[str]) -> dict[str, fr
     """
     if not refs:
         return {}
+    # -z keeps file names as recorded: the default core.quotePath would hand
+    # back quoted, octal-escaped spellings for non-ASCII paths.
     out = _read(
         repo_path,
-        ["log", "--source", "--format=%x00%S", "--name-only", *refs, f"^{base}"],
+        ["log", "--source", "--format=%x00%S", "--name-only", "-z", *refs, f"^{base}"],
     )
     by_ref: dict[str, set[str]] = {}
-    for block in out.split("\x00")[1:]:
-        lines = block.splitlines()
-        if not lines:
+    name: str | None = None
+    first_path = False
+    for token in out.split("\0"):
+        if not token:
+            name = None
             continue
-        paths = by_ref.setdefault(_short_ref(lines[0].strip()), set())
-        paths.update(line.strip() for line in lines[1:] if line.strip())
+        if name is None:
+            name = _short_ref(token.strip())
+            by_ref.setdefault(name, set())
+            first_path = True
+            continue
+        # The first path of a block is preceded by the newline that ends the
+        # commit header, even in -z mode; later paths are not.
+        if first_path:
+            token = token.removeprefix("\n")
+            first_path = False
+        if token:
+            by_ref[name].add(token)
     return {name: frozenset(paths) for name, paths in by_ref.items()}
 
 
