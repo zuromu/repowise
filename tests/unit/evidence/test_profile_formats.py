@@ -288,6 +288,18 @@ def test_a_file_with_no_stack_line_is_refused() -> None:
         profile_formats.get("collapsed").read(b"hello\n")
 
 
+def test_a_comment_header_does_not_hide_a_folded_profile() -> None:
+    commented = b"# comments\nroot;leaf 5\n"
+    assert detect_profile_format(commented) == "collapsed"
+    run = profile_formats.get("collapsed").read(commented)
+    assert sum(s.weight for s in run.stacks) == 5
+    # Comments do not use up the sniff window either.
+    many = b"".join(b"# c%d\n" % i for i in range(10)) + b"root;leaf 5\n"
+    assert detect_profile_format(many) == "collapsed"
+    # Comment-only text is not a profile.
+    assert detect_profile_format(b"# just a comment\n") != "collapsed"
+
+
 # -- pprof ---------------------------------------------------------------------
 
 # A real `go test -run TestPrimes -count=1 -cpuprofile cpu.pprof ./calc` of the

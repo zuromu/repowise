@@ -45,9 +45,16 @@ def sniff(head: bytes) -> bool:
     text = head.decode("utf-8-sig", errors="replace")
     if "\n" not in text.rstrip() and len(head) >= SNIFF_BYTES:
         # One stack longer than the sample: its count lies past the cut.
-        return not text.lstrip().startswith(("{", "[")) and ";" in text
-    lines = [ln for ln in text.splitlines()[:-1] or text.splitlines() if ln.strip()]
-    stacks = [ln.strip() for ln in lines if not ln.strip().isdigit()][:_SNIFF_LINES]
+        return not text.lstrip().startswith(("{", "[", "#")) and ";" in text
+    # Comments are skipped as the reader does, before the last line is dropped:
+    # the head may end mid-line, but a comment is not a stack either way.
+    lines = [
+        ln.strip()
+        for ln in text.splitlines()
+        if ln.strip() and not ln.strip().startswith("#")
+    ]
+    lines = lines[:-1] or lines
+    stacks = [ln for ln in lines if not ln.isdigit()][:_SNIFF_LINES]
     return bool(stacks) and all(
         not ln.startswith(("{", "[")) and _LINE_RE.fullmatch(ln) for ln in stacks
     )
