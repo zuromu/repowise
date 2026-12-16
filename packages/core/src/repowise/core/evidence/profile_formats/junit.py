@@ -61,7 +61,13 @@ _OUTCOME_CHILDREN = (("failure", "failed"), ("error", "error"), ("skipped", "ski
 
 
 def sniff(head: bytes) -> bool:
-    return _ROOT.match(head.lstrip(b"\xef\xbb\xbf")) is not None
+    if head[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        # UTF-16 XML, the BOM giving its byte order. The pattern reads text, so
+        # decode first; a head cut mid-character drops that character only.
+        head = head.decode("utf-16", errors="ignore").encode("utf-8")
+    else:
+        head = head.lstrip(b"\xef\xbb\xbf")
+    return _ROOT.match(head) is not None
 
 
 def combine(reports: Iterable[bytes]) -> bytes:
