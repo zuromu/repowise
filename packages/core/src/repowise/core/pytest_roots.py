@@ -29,6 +29,7 @@ rather than allowed to exclude a file; none seen so far.
 from __future__ import annotations
 
 import configparser
+import shlex
 import tomllib
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
@@ -205,8 +206,19 @@ def read_pytest_roots(texts: Iterable[tuple[str, str]]) -> PytestRoots:
 
 
 def _words(value: Any) -> tuple[str, ...]:
-    """An ini value is whitespace-separated; a TOML one is a list (or a string)."""
+    """An ini value is split the way pytest splits it; a TOML one is a list (or a string).
+
+    pytest shlex-splits string values, so a quoted path with spaces is one item.
+    An unclosed quote falls back to the plain whitespace split: a bad config must
+    not break indexing.
+    """
     if not value:
         return ()
-    items = value.split() if isinstance(value, str) else value
+    if isinstance(value, str):
+        try:
+            items = shlex.split(value)
+        except ValueError:
+            items = value.split()
+    else:
+        items = value
     return tuple(str(v) for v in items if str(v).strip())

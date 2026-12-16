@@ -19,6 +19,13 @@ _PYPROJECT = '[tool.pytest.ini_options]\ntestpaths = ["tests", "./it/"]\n'
         ({"tox.ini": "[pytest]\ntestpaths = tests\n"}, "app/test_x.py", False),
         # testpaths may be globs
         ({"pytest.ini": "[pytest]\ntestpaths = packages/*/tests\n"}, "packages/a/tests/test_x.py", True),
+        # a quoted testpaths entry with spaces is one directory, as pytest reads it
+        ({"pytest.ini": '[pytest]\ntestpaths = "specs and tests"\n'}, "specs and tests/test_one.py", True),
+        ({"pytest.ini": '[pytest]\ntestpaths = "specs and tests"\n'}, "src/test_one.py", False),
+        # quoted and unquoted roots in the same list
+        ({"pytest.ini": '[pytest]\ntestpaths = "specs and tests" tests\n'}, "tests/test_x.py", True),
+        # an unclosed quote falls back to the whitespace split instead of raising
+        ({"pytest.ini": '[pytest]\ntestpaths = "specs tests\n'}, "tests/test_x.py", True),
         # python_files narrows the names, testpaths unset
         ({"pytest.ini": "[pytest]\npython_files = check_*.py\n"}, "pkg/test_x.py", False),
         ({"pytest.ini": "[pytest]\npython_files = test_*.py\n"}, "pkg/test_x.py", True),
