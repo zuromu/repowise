@@ -172,6 +172,37 @@ def test_seed_accepts_a_base_past_the_fork_point(base_repo: Path, tmp_path: Path
     assert not (seeded / ".update.queued").exists()
 
 
+def test_a_dry_run_seed_sweeps_no_backups(base_repo: Path, tmp_path: Path) -> None:
+    """A dry run changes nothing on disk: the stale-backup sweep is part of the real seed."""
+    import os
+    import time
+
+    from repowise.cli.worktree import _SEED_TEMPDIR_STALENESS_SECS, seed_index_from_base
+
+    wt, _ = _base_moved_past_worktree(base_repo, tmp_path)
+    backup = wt / ".repowise.bak.0badf00d"
+    backup.mkdir()
+    stale_seed = wt / ".repowise-seed-old"
+    stale_seed.mkdir()
+    aged = time.time() - 2 * _SEED_TEMPDIR_STALENESS_SECS
+    os.utime(stale_seed, (aged, aged))
+
+    assert seed_index_from_base(
+        root=wt,
+        repo_paths=[wt],
+        seed_base=base_repo,
+        dry_run=True,
+        require_ancestor=False,
+    )
+    assert backup.is_dir() and stale_seed.is_dir()
+    assert not (wt / ".repowise").exists()
+
+    assert seed_index_from_base(
+        root=wt, repo_paths=[wt], seed_base=base_repo, require_ancestor=False
+    )
+    assert not backup.exists() and not stale_seed.exists()
+
+
 def test_update_seeds_without_the_ancestor_check(tmp_path: Path, monkeypatch) -> None:
     import repowise.cli.worktree as worktree
     from repowise.cli.commands.update_cmd.command import _prepare_repo
