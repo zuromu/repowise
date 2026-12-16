@@ -181,6 +181,30 @@ def _safe_extract_tar(archive: Path, dest: Path) -> None:
             tar.extractall(root, members=members)
 
 
+def _replace_web_cache(staging: Path, dest: Path) -> None:
+    """Swap the extracted UI into place, keeping the old one until the new one lands.
+
+    Windows cannot rename a directory over an existing one, so the old cache is
+    moved aside first and put back if the swap fails.
+    """
+    backup: Path | None = None
+    if dest.exists():
+        backup = dest.with_name(f".{dest.name}.old")
+        if backup.exists():
+            shutil.rmtree(backup)
+        dest.rename(backup)
+    try:
+        staging.rename(dest)
+    except OSError:
+        if backup is not None and not dest.exists():
+            backup.rename(dest)
+            backup = None
+        raise
+    finally:
+        if backup is not None and dest.exists():
+            shutil.rmtree(backup, ignore_errors=True)
+
+
 def _download_web(version: str) -> bool:
     """Download pre-built web frontend from GitHub releases."""
     import httpx
@@ -203,18 +227,16 @@ def _download_web(version: str) -> bool:
             os.unlink(tmp_path)
         return False
 
+    staging: Path | None = None
     try:
-        _WEB_CACHE_DIR.mkdir(parents=True, exist_ok=True)
-        # Clean old cache
-        for item in _WEB_CACHE_DIR.iterdir():
-            if item.is_dir():
-                shutil.rmtree(item)
-            else:
-                item.unlink()
-
-        _safe_extract_tar(Path(tmp_path), _WEB_CACHE_DIR)
-
-        _MARKER_FILE.write_text(version)
+        _WEB_CACHE_DIR.parent.mkdir(parents=True, exist_ok=True)
+        # Extract beside the cache, so a bad archive cannot take the working UI with it.
+        staging = Path(tempfile.mkdtemp(prefix=".web-staging-", dir=_WEB_CACHE_DIR.parent))
+        _safe_extract_tar(Path(tmp_path), staging)
+        # The marker travels with the files: a half-written cache is never marked good.
+        (staging / _MARKER_FILE.name).write_text(version)
+        _replace_web_cache(staging, _WEB_CACHE_DIR)
+        staging = None
         console.print("[green]Web UI downloaded and cached.[/green]")
         return True
     except Exception as exc:
@@ -222,6 +244,8 @@ def _download_web(version: str) -> bool:
         return False
     finally:
         os.unlink(tmp_path)
+        if staging is not None:
+            shutil.rmtree(staging, ignore_errors=True)
 
 
 def _build_local_web(web_dir: Path, npm: str) -> bool:

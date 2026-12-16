@@ -453,6 +453,22 @@ def test_download_web_bad_archive_returns_false(web_cache, fake_download) -> Non
     assert list(fake_download["tmp_dir"].iterdir()) == []
 
 
+def test_download_web_failed_extract_keeps_old_cache(web_cache, fake_download) -> None:
+    """A tampered archive must leave the working UI and its marker untouched."""
+    web_cache.mkdir()
+    (web_cache / "server.js").write_text("// old")
+    (web_cache / ".version").write_text("1.0.0")
+    fake_download["body"] = _tarball({"../evil.js": b"pwned"})
+
+    assert serve_cmd._download_web("1.2.3") is False
+    assert (web_cache / "server.js").read_text() == "// old"
+    assert (web_cache / ".version").read_text() == "1.0.0"
+    assert not (web_cache.parent / "evil.js").exists()
+    # The extraction directory is not left behind next to the cache.
+    assert list(web_cache.parent.glob(".web-staging-*")) == []
+    assert list(fake_download["tmp_dir"].iterdir()) == []
+
+
 @pytest.fixture
 def fake_run(monkeypatch) -> dict:
     """Record subprocess.run calls; raise on the call numbered ``fail_at``."""
