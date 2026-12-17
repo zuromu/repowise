@@ -36,10 +36,13 @@ _REQ_LINE = re.compile(
     (?P<name>[A-Za-z0-9_][A-Za-z0-9_.\-]*)
     (?:\[[^\]]*\])?
     \s*
-    (?P<spec>[^;#\s]*)
+    (?P<spec>[^;#]*)
     """,
     re.VERBOSE,
 )
+
+#: A pip option after the requirement (``--hash=...``, ``--index-url ...``) is not part of it.
+_PIP_OPTION = re.compile(r"\s--\S")
 
 
 #: Optional-dependency groups that hold development tools, not what the project runs with.
@@ -172,8 +175,25 @@ def _add_pep508(
     name = match.group("name").strip()
     if not name:
         return
-    version = match.group("spec").strip() or None
+    version = _specifier(match.group("spec"))
     _add_simple(records, seen, name, version, declared_in, is_dev=is_dev)
+
+
+def _specifier(raw: str) -> str | None:
+    """The version specifier of a PEP 508 entry, in one spelling, or None.
+
+    ``requests >= 2.31`` and ``requests>=2.31`` are the same specifier, so the
+    spaces go; a marker, a comment or a pip option ends it, and a direct URL
+    reference (``name @ url``) has no version.
+    """
+    spec = raw.strip()
+    if not spec or spec.startswith("@"):
+        return None
+    option = _PIP_OPTION.search(spec)
+    if option is not None:
+        spec = spec[: option.start()].strip()
+    spec = re.sub(r"\s+", "", spec)
+    return spec or None
 
 
 def _add_simple(

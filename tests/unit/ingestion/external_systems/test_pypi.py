@@ -171,3 +171,32 @@ def test_uv_workspace_members_not_external(tmp_path):
         '[project]\nname = "app_core"\ndependencies = ["app"]\n', encoding="utf-8"
     )
     assert {r.name for r in extract_external_systems(tmp_path)} == {"httpx"}
+
+
+def test_a_spaced_version_specifier_keeps_the_whole_specifier(tmp_path):
+    pyproject = _write(
+        tmp_path,
+        "pyproject.toml",
+        '[project]\nname = "demo"\ndependencies = ["requests >= 2.31", "rich >=13, <15", "httpx>=0.27"]\n',
+    )
+    versions = {r.name: r.version for r in pypi.parse(pyproject, tmp_path)}
+    # A space after the operator is not the end of the specifier, and both spellings agree.
+    assert versions == {"requests": ">=2.31", "rich": ">=13,<15", "httpx": ">=0.27"}
+
+
+def test_requirements_specifier_stops_at_marker_hash_and_url(tmp_path):
+    p = _write(
+        tmp_path,
+        "requirements.txt",
+        "requests >= 2.31 ; python_version > '3'\n"
+        "django == 4.2 --hash=sha256:0a1b\n"
+        "uvicorn[standard] >= 0.30\n"
+        "local @ file:///tmp/local\n",
+    )
+    versions = {r.name: r.version for r in pypi.parse(p, tmp_path)}
+    assert versions == {
+        "requests": ">=2.31",
+        "django": "==4.2",
+        "uvicorn": ">=0.30",
+        "local": None,
+    }
