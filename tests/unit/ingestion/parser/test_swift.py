@@ -105,6 +105,27 @@ class TestSwiftParser:
         result = parser.parse_file(fi, src)
         assert [(c.receiver_name, c.target_name) for c in result.calls] == [("w", "foo")]
 
+    def test_function_signatures_keep_parameters(self, parser: ASTParser) -> None:
+        src = (
+            b"func greet(name: String, times n: Int = 1) -> String { name }\n"
+            b"class K { func m(_ a: Int) -> Int { a } }\n"
+            b"protocol Q { func p(x: Int) }\n"
+            b"func noargs() {}\n"
+        )
+        fi = _make_file_info("swift_pkg/Signatures.swift", "swift")
+        result = parser.parse_file(fi, src)
+        signatures = {
+            s.id.split("::", 1)[1]: s.signature
+            for s in result.symbols
+            if s.kind in ("function", "method")
+        }
+        assert signatures == {
+            "greet": "function greet(name: String, times n: Int = 1) -> String",
+            "K::m": "function m(_ a: Int) -> Int",
+            "Q::p": "function p(x: Int)",
+            "noargs": "function noargs()",
+        }
+
     def test_conditional_compilation_in_type_body(self, parser: ASTParser) -> None:
         src = (
             b"class Haptics {\n  #if !os(visionOS)\n    private let gen = Gen()\n  #endif\n"

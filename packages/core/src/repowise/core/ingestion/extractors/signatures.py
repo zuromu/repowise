@@ -39,6 +39,11 @@ def build_signature(
     ):
         return member
 
+    if language == "swift" and node_type in (
+        "function_declaration",
+        "protocol_function_declaration",
+    ):
+        return f"function {name}{_swift_params(def_node, src)}{_ret(('return_type',))}"
     if node_type == "function_definition":
         # C/C++ share this node name with Python but expose the declared type
         # through ``type`` rather than ``return_type``.
@@ -164,6 +169,35 @@ def _csharp_member_signature(node_type: str, name: str, node: Node, src: str) ->
     else:
         return None
     return f"{name} -> {node_text(declared_type, src)}" if declared_type is not None else None
+
+
+def _swift_params(def_node: Node, src: str) -> str:
+    """``(a: A, b: B = 1)`` for a Swift function: its parameter list text.
+
+    tree-sitter-swift puts each ``parameter``, the commas and a
+    ``default_value`` directly under the declaration, with no node around
+    the list, so the list is rebuilt from those children and ``()`` is
+    written for a function that takes none.
+    """
+    parts: list[str] = []
+    current: list[str] = []
+    seen_open = False
+    for child in def_node.children:
+        if not seen_open:
+            seen_open = child.type == "("
+            continue
+        if child.type == ")":
+            break
+        if child.type == ",":
+            parts.append("".join(current).strip())
+            current = []
+        elif child.type == "=":
+            current.append(" = ")
+        else:
+            current.append(node_text(child, src))
+    if current:
+        parts.append("".join(current).strip())
+    return f"({', '.join(parts)})"
 
 
 def _kotlin_receiver(def_node: Node, src: str) -> str:
