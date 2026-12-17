@@ -101,6 +101,13 @@ def test_list_and_show_formats(tmp_path):
     missing = runner.invoke(changes_group, ["show", "pr-9", "--path", str(root)])
     assert missing.exit_code == 1
 
+    missing_json = runner.invoke(
+        changes_group,
+        ["show", "pr-9", "--path", str(root), "--format", "json", "--no-evidence"],
+    )
+    assert missing_json.exit_code == 1
+    assert json.loads(missing_json.output) == {"error": "No change 'pr-9' in the index."}
+
 
 def test_no_index_exits_non_zero(tmp_path):
     root = tmp_path / "bare"

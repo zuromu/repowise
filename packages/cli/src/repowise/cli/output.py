@@ -236,10 +236,29 @@ def emit_json(payload: Any) -> None:
     click.echo(json.dumps(payload, indent=2, default=str))
 
 
+_NO_INDEX_MESSAGE = "No index found. Run `repowise init` first."
+
+
+def emit_no_index(fmt: str = "table") -> None:
+    """Report a missing index and exit 1 on the format's channel.
+
+    A machine-readable caller gets an ``{"error": ...}`` document instead of a
+    sentence on stdout; a table caller keeps the plain message.
+    """
+    if fmt != "table":
+        emit_json({"error": _NO_INDEX_MESSAGE})
+    else:
+        from repowise.cli.helpers import console
+
+        console.print(_NO_INDEX_MESSAGE)
+    raise SystemExit(1)
+
+
 __all__ = [
     "LINE_OUTPUT_WIDTH",
     "NON_TTY_WIDTH",
     "emit_json",
+    "emit_no_index",
     "format_option",
     "full_option",
     "json_option",
