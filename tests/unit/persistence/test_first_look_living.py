@@ -13,6 +13,7 @@ from repowise.core.persistence.models import (
     GitCommitFile,
     HealthFileMetric,
     PerformanceOpportunity,
+    Repository,
 )
 from repowise.core.report.first_look.living import build_living
 from repowise.core.report.first_look.marks import mark_item
@@ -89,8 +90,8 @@ async def test_statuses_new_and_resolved_against_the_stored_report(async_session
     md = render_first_look_markdown(doc)
     assert "<details>" not in md
     assert "acknowledged: plugin API" in md and "  done · " in md
-    assert "## Resolved since the first look" in md
-    assert "1 resolved, 1 done, 1 acknowledged, 1 new." in md
+    assert "## Reclassified since the first look (no code change)" in md
+    assert "1 reclassified, 1 done, 1 acknowledged, 1 new." in md
     assert SECRET not in md
 
 
@@ -198,3 +199,44 @@ async def test_a_cycle_leaves_when_any_member_left_production_but_security_stays
     assert cycle["id"] not in {i["id"] for i in data["baseline"]["resolved"]}
     # Security lists every origin, so the answered secret is still read.
     assert _items(data)[secret["id"]]["status"] == "done"
+
+
+async def test_a_dropped_item_at_the_same_commit_is_reclassified(async_session, tmp_path) -> None:
+    """The analysis stopped listing it, but no code moved: say so, not "resolved"."""
+    rid = await _seed(async_session)
+    await build_living(async_session, rid, tmp_path, store_missing=True)
+    await async_session.execute(
+        delete(PerformanceOpportunity).where(PerformanceOpportunity.opportunity_id == "perf1")
+    )
+    await async_session.commit()
+
+    living = await build_living(async_session, rid, tmp_path)
+    (resolved,) = living.to_json()["baseline"]["resolved"]
+    assert resolved["reason"] == "reclassified"
+    md = render_first_look_markdown(
+        await render_document(async_session, rid, living, prompts=False)
+    )
+    assert "## Reclassified since the first look (no code change)" in md
+    assert "1 reclassified." in md and "1 resolved" not in md
+
+
+async def test_a_dropped_item_after_a_new_commit_is_resolved(async_session, tmp_path) -> None:
+    """The index moved to another commit: the code changed, so it reads resolved."""
+    rid = await _seed(async_session)
+    await build_living(async_session, rid, tmp_path, store_missing=True)
+    await async_session.execute(
+        update(Repository).where(Repository.id == rid).values(head_commit="d" * 40)
+    )
+    await async_session.execute(
+        delete(PerformanceOpportunity).where(PerformanceOpportunity.opportunity_id == "perf1")
+    )
+    await async_session.commit()
+
+    living = await build_living(async_session, rid, tmp_path)
+    (resolved,) = living.to_json()["baseline"]["resolved"]
+    assert resolved["reason"] == "code_changed"
+    md = render_first_look_markdown(
+        await render_document(async_session, rid, living, prompts=False)
+    )
+    assert "## Resolved since the first look" in md
+    assert "1 resolved." in md and "reclassified" not in md

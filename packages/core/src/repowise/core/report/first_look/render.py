@@ -127,12 +127,24 @@ def _badges(item: Mapping[str, Any]) -> list[str]:
     return [*out, item["basis"], f"{item['confidence']} confidence"]
 
 
+def _same_commit(doc: Mapping[str, Any]) -> bool:
+    """The stored report and this one were taken at the same commit."""
+    baseline = (doc.get("baseline") or {}).get("stamp") or {}
+    commit = baseline.get("commit")
+    return bool(commit) and commit == (doc.get("stamp") or {}).get("commit")
+
+
 def progress_text(doc: Mapping[str, Any]) -> str | None:
     """What moved since the stored report, on one line; ``None`` when nothing did."""
     baseline = doc.get("baseline") or {}
     if not baseline.get("stamp"):
         return None
-    counts: dict[str, int] = {"resolved": len(baseline.get("resolved") or ())}
+    resolved = len(baseline.get("resolved") or ())
+    counts: dict[str, int] = {}
+    if resolved:
+        # The same commit on both sides means the code did not move: an item
+        # the analysis stopped listing was reclassified, not fixed.
+        counts["reclassified" if _same_commit(doc) else "resolved"] = resolved
     new = 0
     for section in doc.get("sections") or ():
         for item in section.get("items") or ():
@@ -311,11 +323,21 @@ def _md_resolved(doc: Mapping[str, Any]) -> list[str]:
     resolved = (doc.get("baseline") or {}).get("resolved") or ()
     if not resolved:
         return []
-    out = ["", "## Resolved since the first look", ""]
+    same = _same_commit(doc)
+    title = (
+        "## Reclassified since the first look (no code change)"
+        if same
+        else "## Resolved since the first look"
+    )
+    out = ["", title, ""]
     for item in resolved:
         loc = (item.get("locations") or [{}])[0]
         at = f"{loc['path']}:{loc['line']}" if loc.get("line") else loc.get("path")
-        out.append(f"- {_one(item.get('text') or '')}" + (f" ({_code(at)})" if at else ""))
+        reclassified = item.get("reason") == "reclassified" or (same and "reason" not in item)
+        why = "reclassified, no code change" if reclassified else "resolved, the code changed"
+        out.append(
+            f"- {_one(item.get('text') or '')}" + (f" ({_code(at)})" if at else "") + f" · {why}"
+        )
     return out
 
 

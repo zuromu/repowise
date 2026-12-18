@@ -42,6 +42,9 @@ class LivingReport:
     baseline: FirstLookReport | None = None
     #: Baseline items the index no longer finds and nobody answered.
     resolved: tuple[Item, ...] = ()
+    #: Ids among :attr:`resolved` dropped at the baseline's own commit: the
+    #: analysis changed its answer, the code did not move.
+    reclassified: frozenset[str] = frozenset()
     #: Whether this call stored the baseline (there was none).
     wrote_baseline: bool = field(default=False, compare=False)
 
@@ -73,6 +76,7 @@ class LivingReport:
                     **i.to_json(),
                     **ItemStatus("resolved").to_json(),
                     "change": "resolved",
+                    "reason": ("reclassified" if i.id in self.reclassified else "code_changed"),
                     "text": texts.get(i.id) or item_text(i),
                 }
                 for i in self.resolved
@@ -284,6 +288,12 @@ async def build_living(
         gone=[i.id for i in dropped if i.section not in found.unknown],
     )
     carried = [i for i in dropped if statuses[i.id].status != "resolved"]
+    resolved = tuple(i for i in dropped if statuses[i.id].status == "resolved")
+    # Both sides at one commit: no code moved, so an item the analysis stopped
+    # listing was reclassified rather than fixed.
+    same_commit = (
+        baseline.stamp.commit is not None and baseline.stamp.commit == current.stamp.commit
+    )
     return LivingReport(
         report=_finish(current, baseline, carried, statuses),
         statuses=statuses,
@@ -291,7 +301,8 @@ async def build_living(
         changed=frozenset(found.changed),
         carried=frozenset(i.id for i in carried),
         baseline=baseline,
-        resolved=tuple(i for i in dropped if statuses[i.id].status == "resolved"),
+        resolved=resolved,
+        reclassified=frozenset(i.id for i in resolved) if same_commit else frozenset(),
         wrote_baseline=wrote,
     )
 
