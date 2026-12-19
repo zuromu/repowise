@@ -30,10 +30,22 @@ from repowise.core.workspace.system_graph import (
 _DAY = datetime(2026, 10, 1, tzinfo=UTC)
 
 
-async def _index(repo: Path, alias: str, *, commits: int, health: float | None, files: dict) -> None:
+async def _index(
+    repo: Path,
+    alias: str,
+    *,
+    commits: int,
+    health: float | None,
+    files: dict,
+    commit_cap: int | None = None,
+) -> None:
     """A real ``wiki.db``: *commits* commits, and per file ``(pagerank, hotspot, magnet,
     fixes, origin, written_words)``."""
     (repo / ".repowise").mkdir(parents=True, exist_ok=True)
+    if commit_cap is not None:
+        (repo / ".repowise" / "state.json").write_text(
+            f'{{"index_scope": {{"git_commit_cap": {commit_cap}}}}}', encoding="utf-8"
+        )
     engine, factory = await open_repo_db(repo)
     rid = f"repo-{alias}"
     async with factory() as session:
@@ -256,3 +268,29 @@ async def test_git_facts_count_hotspots_in_the_hotspot_lists_scope(tmp_path):
     await engine.dispose()
     assert facts["hotspots"] == 1
     assert facts["top_hotspots"] == ["app.py"]
+
+
+async def test_churn_line_names_the_cap_only_when_history_is_capped(tmp_path):
+    # A repo whose git read stopped at commit_limit says so; one under the cap reads as
+    # before (#7612).
+    from repowise.core.report.sections import estate_health
+    from repowise.core.report.sections._estate import git_history
+
+    ws = tmp_path / "ws"
+    files = {"app.py": (0.5, True, False, 0, "production", None)}
+    await _index(ws / "capped", "capped", commits=8, health=None, files=files, commit_cap=8)
+    await _index(ws / "open", "open", commits=8, health=None, files=files, commit_cap=5000)
+    (ws / ".repowise-workspace.yaml").write_text(
+        "version: 1\nrepos:\n"
+        + "".join(f"  - path: {r}\n    alias: {r}\n" for r in ("capped", "open")),
+        encoding="utf-8",
+    )
+    ctx = WorkspaceReportContext(
+        ws, repos=[{"alias": r, "head_commit": "a" * 40} for r in ("capped", "open")]
+    )
+    churn = estate_health._churn(ctx, await git_history(ctx))
+    by_alias = {d.split(":")[0]: d for d in churn["details"] if " commits indexed" in d}
+    assert by_alias["capped"].startswith(
+        "capped: 1 of 1 code file(s), 8 commits indexed, the newest 8 of a longer history: app.py"
+    )
+    assert by_alias["open"].startswith("open: 1 of 1 code file(s), 8 commits indexed: app.py")

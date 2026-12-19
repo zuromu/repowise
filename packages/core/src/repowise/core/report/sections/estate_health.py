@@ -110,6 +110,12 @@ def _health(ctx: WorkspaceReportContext) -> dict[str, Any]:
     )
 
 
+def _capped(facts: dict[str, Any]) -> str:
+    """``", the newest N of a longer history"`` when the history read stopped at the cap."""
+    cap = facts.get("commit_cap")
+    return f", the newest {cap} of a longer history" if cap and facts["commits"] >= cap else ""
+
+
 def _split(ctx: WorkspaceReportContext, history: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
     """``(alias -> facts with enough history, notes on the rest)``."""
     measured: dict[str, Any] = {}
@@ -122,7 +128,7 @@ def _split(ctx: WorkspaceReportContext, history: dict[str, Any]) -> tuple[dict[s
                 missing.append(alias)
             continue
         if facts["commits"] < MIN_HISTORY_COMMITS:
-            short.append(f"{alias} ({facts['commits']})")
+            short.append(f"{alias} ({facts['commits']}{_capped(facts)})")
         else:
             measured[alias] = facts
     notes = []
@@ -160,7 +166,7 @@ def _churn(ctx: WorkspaceReportContext, history: dict[str, Any]) -> dict[str, An
     )
     total = sum(f["hotspots"] for f in measured.values())
     lines = [
-        f"{a}: {f['hotspots']} of {f['files']} code file(s), {f['commits']} commits indexed: "
+        f"{a}: {f['hotspots']} of {f['files']} code file(s), {f['commits']} commits indexed{_capped(f)}: "
         f"{_top(f['top_hotspots'], f['hotspots'])}"
         for a, f in hot
     ]

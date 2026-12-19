@@ -42,8 +42,19 @@ async def _git_facts(session: Any, repository_id: str) -> dict[str, Any]:
     from sqlalchemy import and_, func, select
 
     from repowise.core.analysis.held_origins import counts_as_hotspot
+    from repowise.core.index_scope import load_index_scope
     from repowise.core.persistence.crud import code_file_rows
-    from repowise.core.persistence.models import GitCommit, GitMetadata, HealthFileMetric
+    from repowise.core.persistence.models import (
+        GitCommit,
+        GitMetadata,
+        HealthFileMetric,
+        Repository,
+    )
+
+    local_path = await session.scalar(
+        select(Repository.local_path).where(Repository.id == repository_id)
+    )
+    scope = load_index_scope(local_path) if local_path else None
 
     commits, newest = (
         await session.execute(
@@ -85,6 +96,7 @@ async def _git_facts(session: Any, repository_id: str) -> dict[str, Any]:
     ).all()
     return {
         "commits": int(commits or 0),
+        "commit_cap": scope.get("git_commit_cap") if scope else None,
         "newest_commit": newest.date().isoformat() if newest else None,
         "files": int(files or 0),
         "files_with_fixes": int(with_fixes or 0),
@@ -104,8 +116,8 @@ async def _git_facts(session: Any, repository_id: str) -> dict[str, Any]:
 
 async def git_history(ctx: WorkspaceReportContext) -> dict[str, Any]:
     """``alias -> git facts`` per indexed member (an exception when its index was unreadable):
-    commits indexed and the newest one's date, code files, churn hotspots and bug magnets
-    with their top files."""
+    commits indexed (and the cap the read stopped at), the newest one's date, code files,
+    churn hotspots and bug magnets with their top files."""
     return await ctx.each_index("git_history", _git_facts)
 
 
