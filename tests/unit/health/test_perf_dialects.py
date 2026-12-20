@@ -529,6 +529,12 @@ _AWAITED_BEFORE_READ = [
     ("var a = new[] { t, u }; await Task.WhenAll(a); var r = t.Result;", "array initializer"),
     ("await Task.WhenAll(new[] { t, u }); var r = u.Result;", "inline array"),
     ("var d = await Task.WhenAny(t, u); var r = d.Result;", "task returned by WhenAny"),
+    ("var d = await F(); var r = d.Result;", "local holding the result of any await"),
+    (
+        "var res = await browser.EvaluateScriptAsync(script);"
+        " var r = new JavaScriptEvaluationResult { Result = res.Result };",
+        "awaited non-task local read in an object initializer",
+    ),
     ("await Task.WhenAll(t, u); t.GetAwaiter().GetResult();", "GetAwaiter().GetResult()"),
     ("await t; if (c) { var r = t.Result; }", "read in a branch after a straight-line await"),
 ]
