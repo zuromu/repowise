@@ -262,3 +262,66 @@ async def test_polling_fallback_polls_a_mirrored_repo_once(
     assert execute_job.await_args.kwargs["session_factory_override"] is per_repo_session_factory
     async with get_session(session_factory) as session:
         assert (await session.execute(select(GenerationJob))).scalars().all() == []
+
+
+async def test_polling_fallback_keeps_polling_after_an_unreadable_database(
+    session_factory, per_repo_session_factory, tmp_path, caplog
+) -> None:
+    """One unreadable member database must not skip the healthy repositories.
+
+    The routing table is scanned in order and the primary database comes last,
+    so a member that raises on its first query used to abort the whole poll
+    (#7759). Both healthy repositories still get their sync job, each on its
+    own database, and the failure is logged.
+    """
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+    member_path = tmp_path / "member"
+    member_state = member_path / ".repowise" / "state.json"
+    member_state.parent.mkdir(parents=True)
+    member_state.write_text(json.dumps({"last_sync_commit": "old-sha"}), encoding="utf-8")
+    async with get_session(per_repo_session_factory) as session:
+        member = await crud.upsert_repository(session, name="member", local_path=str(member_path))
+
+    primary_path = tmp_path / "primary"
+    primary_state = primary_path / ".repowise" / "state.json"
+    primary_state.parent.mkdir(parents=True)
+    primary_state.write_text(json.dumps({"last_sync_commit": "old-sha"}), encoding="utf-8")
+    async with get_session(session_factory) as session:
+        primary = await crud.upsert_repository(
+            session, name="primary", local_path=str(primary_path)
+        )
+
+    # A file that is not SQLite, registered before both healthy databases.
+    broken_file = tmp_path / "broken.db"
+    broken_file.write_bytes(b"this is not a sqlite database")
+    broken_engine = create_async_engine(f"sqlite+aiosqlite:///{broken_file}")
+    broken_factory = async_sessionmaker(broken_engine, expire_on_commit=False, class_=AsyncSession)
+
+    app_state = SimpleNamespace(
+        background_tasks=set(),
+        workspace_sessions={"broken": broken_factory, member.id: per_repo_session_factory},
+    )
+    scheduler = setup_scheduler(session_factory, app_state=app_state)
+    polling_job = next(job for job in scheduler.get_jobs() if job.id == "polling_fallback")
+    execute_job = AsyncMock()
+    try:
+        with (
+            _patch_git_head(),
+            patch("repowise.server.job_executor.execute_job", execute_job),
+            caplog.at_level(logging.WARNING, logger="repowise.server.scheduler"),
+        ):
+            await polling_job.func()
+            if app_state.background_tasks:
+                await asyncio.gather(*app_state.background_tasks)
+    finally:
+        await broken_engine.dispose()
+
+    assert execute_job.await_count == 2
+    assert any(record.msg == "polling_fallback_database_failed" for record in caplog.records)
+    async with get_session(per_repo_session_factory) as session:
+        member_jobs = (await session.execute(select(GenerationJob))).scalars().all()
+    assert [job.repository_id for job in member_jobs] == [member.id]
+    async with get_session(session_factory) as session:
+        primary_jobs = (await session.execute(select(GenerationJob))).scalars().all()
+    assert [job.repository_id for job in primary_jobs] == [primary.id]
