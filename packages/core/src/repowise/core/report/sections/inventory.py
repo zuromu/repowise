@@ -20,14 +20,17 @@ from repowise.core.report.model import (
 )
 
 
-def _details(comp: dict[str, Any]) -> list[str]:
+def _details(comp: dict[str, Any], scope: dict[str, str]) -> list[str]:
     langs = ", ".join(f"{lang} {n}" for lang, n in comp["languages"].items())
     return capped(
         [
             *([f"languages: {langs}"] if langs else []),
             *(f"entry point: {p}" for p in comp["entry_points"]),
             *(f"package: {p['package_key']} ({p['files']} file(s))" for p in comp["packages"]),
-            *(f"test-only package: {k}" for k in comp.get("test_only_packages", [])),
+            *(
+                f"test-only package: {k} ({scope.get(k, 'runtime')})"
+                for k in comp.get("test_only_packages", [])
+            ),
         ]
     )
 
@@ -38,6 +41,7 @@ async def collect(ctx: ReportContext) -> list[dict[str, Any]]:
     inv = await component_inventory(ctx.session, ctx.repository_id, ctx.repo_root)
     method = inv["method"]
     packages = inv["packages"]
+    scope = packages["scope"]
     comps = inv["components"]
     unowned = [c for c in comps if not c["owners"]["teams"] and c["file_count"]]
     owned = [c["name"] for c in comps if c["owners"]["teams"]]
@@ -59,11 +63,18 @@ async def collect(ctx: ReportContext) -> list[dict[str, Any]]:
             ),
             details=capped(
                 [
-                    *(f"declared, no linked import: {k}" for k in packages["declared_not_imported"]),
+                    *(
+                        f"declared, no linked import: {k} ({scope.get(k, 'runtime')})"
+                        for k in packages["declared_not_imported"]
+                    ),
+                    *(
+                        f"test-only package: {k} ({scope.get(k, 'runtime')})"
+                        for k in packages["test_only"]
+                    ),
                     *(f"team directory: {issue}" for issue in inv["directory_issues"]),
                 ]
             ),
-            method=f"{method['packages']}; {method['declared_not_imported']}",
+            method=f"{method['packages']}; {method['declared_not_imported']}; {method['scope']}",
             basis="measured",
             data={"packages": packages, "unassigned_files": inv["unassigned_files"]},
         ),
@@ -90,7 +101,7 @@ async def collect(ctx: ReportContext) -> list[dict[str, Any]]:
                     f"{len(comp['entry_points'])} entry point(s), "
                     f"{len(comp['packages'])} third-party package(s)"
                 ),
-                details=_details(comp),
+                details=_details(comp, scope),
                 method=comp_method,
                 basis="declared" if comp["source"] == "declared" else "inferred",
                 data=comp,
