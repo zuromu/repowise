@@ -461,9 +461,48 @@ class _FunctionSlicer:
             self.shared, span.nodes, s, e, blk.node, self.lmap
         ):
             return False
+        if _local_type_escapes(span.nodes, s, e, self.fn_node):
+            return False
         return blk.loop is None or _loop_carry_free(
             span.nodes, blk.loop, s, e, self.carry_defs, self.use_lines, self.lmap
         )
+
+
+def _local_type_escapes(span: list[Node], start: int, end: int, fn_node: Node) -> bool:
+    """A Go type declared in the span and named after it would leave the
+    helper with an undefined type (its name is a type_identifier, not a
+    dataflow def/use)."""
+    names: set[str] = set()
+    for st in span:
+        _collect_type_decl_names(st, names)
+    if not names:
+        return False
+    return _subtree_has_name_outside(fn_node, start, end, names)
+
+
+def _collect_type_decl_names(node: Node, out: set[str]) -> None:
+    if node.type in ("type_spec", "type_alias"):
+        name = node.child_by_field_name("name")
+        if name is not None and name.text:
+            out.add(name.text.decode("utf-8", "replace"))
+        return
+    for child in node.named_children:
+        _collect_type_decl_names(child, out)
+
+
+def _subtree_has_name_outside(node: Node, start: int, end: int, names: set[str]) -> bool:
+    if node.type in ("type_identifier", "identifier") and node.text:
+        line = node.start_point[0] + 1
+        if (line < start or line > end) and node.text.decode("utf-8", "replace") in names:
+            return True
+    for child in node.named_children:
+        c_start = child.start_point[0] + 1
+        c_end = child.end_point[0] + 1
+        if start <= c_start and c_end <= end:
+            continue
+        if _subtree_has_name_outside(child, start, end, names):
+            return True
+    return False
 
 
 def _shares_a_line(fn_node: Node, first: Node, last: Node) -> bool:
