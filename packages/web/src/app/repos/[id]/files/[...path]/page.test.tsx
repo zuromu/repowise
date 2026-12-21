@@ -12,11 +12,20 @@ const mocks = vi.hoisted(() => ({
   getFileDetail: vi.fn(),
   getFileContent: vi.fn(),
   panelArgs: [] as Array<Record<string, unknown>>,
+  pages: [] as Array<{ id: string; target_path?: string | null }>,
 }));
 
 vi.mock("@/lib/api/files", () => ({
   getFileDetail: mocks.getFileDetail,
   getFileContent: mocks.getFileContent,
+}));
+vi.mock("@/lib/hooks/use-pages", () => ({
+  usePages: () => ({
+    pages: mocks.pages,
+    error: undefined,
+    isLoading: false,
+    mutate: vi.fn(),
+  }),
 }));
 vi.mock("@repowise-dev/ui/files", async (importActual) => {
   const actual = await importActual<typeof import("@repowise-dev/ui/files")>();
@@ -127,6 +136,7 @@ describe("file page Markdown", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.pages = [];
     mocks.getFileContent.mockResolvedValue("# Guide");
     mocks.getFileDetail.mockResolvedValue(makeDetail({ file_path: path }));
   });
@@ -208,5 +218,31 @@ describe("file page Markdown", () => {
     const page = await renderPage(undefined, undefined, path);
     expect(page.initialTab).toBe("overview");
     expect(page.docSlot.props.role).toBe("alert");
+  });
+
+  it("links a backticked file path and routes a directory ref to its module page", async () => {
+    mocks.pages = [
+      { id: "file_page:src/app.py", target_path: "src/app.py" },
+      { id: "module:packages/core", target_path: "packages/core" },
+    ];
+    mocks.getFileDetail.mockResolvedValue(
+      makeDetail({
+        file_path: "src/readme.py",
+        wiki_page: { ...wiki, content: "See `src/app.py` and `packages/core/`." },
+      }),
+    );
+    const page = await FileEntityPage({
+      params: Promise.resolve({ id: "repo-1", path: ["src", "readme.py"] }),
+      searchParams: Promise.resolve({ tab: "doc" }),
+    });
+    const host = [page.props.children].flat()[0];
+    const { docSlot } = host.props as {
+      docSlot?: { type: (props: Record<string, unknown>) => { props: Record<string, unknown> }; props: Record<string, unknown> };
+    };
+    const rendered = docSlot!.type(docSlot!.props);
+    expect(rendered.props.pages).toEqual(mocks.pages);
+    const buildHref = rendered.props.buildHref as (pageId: string) => string;
+    expect(buildHref("file_page:src/app.py")).toBe("/repos/repo-1/files/src/app.py");
+    expect(buildHref("module:packages/core")).toBe("/repos/repo-1/docs?page=module%3Apackages%2Fcore");
   });
 });
