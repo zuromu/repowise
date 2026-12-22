@@ -478,6 +478,17 @@ def _cargo_is_published(manifest_path: Path) -> bool:
         return False
 
 
+def _raise_walk_error(error: OSError) -> None:
+    """Fail the walk instead of silently skipping a directory it cannot list.
+
+    ``os.walk`` ignores a listing error by default.  The callers treat the files
+    they did not see as deleted, so an unreadable directory would prune its whole
+    subtree from the graph, the symbol index and the wiki while the job still
+    reports success.  Raising keeps the last good index and fails the job.
+    """
+    raise error
+
+
 class FileTraverser:
     """Traverse a repository and yield FileInfo for each documentable file.
 
@@ -765,7 +776,7 @@ class FileTraverser:
         # The walk decides every directory it reaches; a verdict asked for
         # before it (``_ignored_tracked_dirs`` still empty) must not outlive it.
         self._dir_skipped.clear()
-        for dirpath, dirnames, filenames in os.walk(self.repo_root):
+        for dirpath, dirnames, filenames in os.walk(self.repo_root, onerror=_raise_walk_error):
             dirpath_obj = Path(dirpath)
             rel_dir = dirpath_obj.relative_to(self.repo_root)
 

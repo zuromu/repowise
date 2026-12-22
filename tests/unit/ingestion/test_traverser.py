@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -1484,6 +1486,29 @@ class TestTraversalStats:
         list(traverser.traverse())
         # vendor/ is pruned at directory level, not file level
         assert traverser.stats.included == 1
+
+
+# ---------------------------------------------------------------------------
+# Unreadable directories
+# ---------------------------------------------------------------------------
+
+
+class TestUnreadableDirectories:
+    @pytest.mark.skipif(
+        sys.platform == "win32" or getattr(os, "geteuid", lambda: 1)() == 0,
+        reason="POSIX chmod permission enforcement required",
+    )
+    def test_an_unlistable_directory_fails_the_walk(self, tmp_path: Path) -> None:
+        (tmp_path / "app.py").write_text("pass")
+        locked = tmp_path / "billing"
+        locked.mkdir()
+        (locked / "settlement.py").write_text("pass")
+        locked.chmod(0o000)
+        try:
+            with pytest.raises(PermissionError, match="billing"):
+                list(FileTraverser(tmp_path).traverse())
+        finally:
+            locked.chmod(0o700)
 
 
 # ---------------------------------------------------------------------------
