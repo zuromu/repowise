@@ -126,6 +126,25 @@ def _module_to_path(module: str, repo_root: Path) -> str | None:
     return None
 
 
+def _member_to_path(entry: str, repo_root: Path) -> tuple[str | None, tuple[str, ...]]:
+    """Resolve a dotted module or module.member path.
+
+    Returns the module path and the imported names. For a plain module path the
+    names are empty. For a member path like ``app.middleware.TimingMiddleware``
+    the member is returned and its module is resolved.
+    """
+    resolved = _module_to_path(entry, repo_root)
+    if resolved:
+        return resolved, ()
+    if "." not in entry:
+        return None, ()
+    module_name, member = entry.rsplit(".", 1)
+    resolved = _module_to_path(module_name, repo_root)
+    if resolved and member:
+        return resolved, (member,)
+    return None, ()
+
+
 def _installed_app_init(entry: str, repo_root: Path) -> str | None:
     """The ``__init__.py`` of the app an ``INSTALLED_APPS`` entry names.
 
@@ -172,7 +191,12 @@ def _extract_string_value(node: ast.expr) -> str | None:
     return None
 
 
-_SETTINGS_NAMES = ("INSTALLED_APPS", "ROOT_URLCONF", "MIDDLEWARE")
+_SETTINGS_NAMES = (
+    "INSTALLED_APPS",
+    "ROOT_URLCONF",
+    "MIDDLEWARE",
+    "AUTHENTICATION_BACKENDS",
+)
 _INCLUDE_RE = re.compile(r"""include\(\s*['\"]([\w\.]+)['\"]""")
 
 
@@ -183,11 +207,13 @@ def settings_entries(tree: ast.Module) -> list[tuple[str, list[str]]]:
         # ``INSTALLED_APPS += [...]`` extends the setting in place.
         if isinstance(node, (ast.Assign, ast.AugAssign)):
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            found += [
-                (t.id, _setting_strings(t.id, node.value))
-                for t in targets
-                if isinstance(t, ast.Name) and t.id in _SETTINGS_NAMES
-            ]
+            for t in targets:
+                if not isinstance(t, ast.Name):
+                    continue
+                if t.id in _SETTINGS_NAMES:
+                    found.append((t.id, _setting_strings(t.id, node.value)))
+                elif t.id == "TEMPLATES":
+                    found.append((t.id, _template_context_processors(node.value)))
     return found
 
 
@@ -196,6 +222,25 @@ def _setting_strings(name: str, value: ast.expr) -> list[str]:
         return _extract_string_list(value)
     module = _extract_string_value(value)
     return [module] if module else []
+
+
+def _template_context_processors(node: ast.expr) -> list[str]:
+    """Context processor strings from TEMPLATES settings."""
+    results: list[str] = []
+    if not isinstance(node, (ast.List, ast.Tuple)):
+        return results
+    for elt in node.elts:
+        if not isinstance(elt, ast.Dict):
+            continue
+        for key, value in zip(elt.keys, elt.values, strict=True):
+            if not (isinstance(key, ast.Constant) and key.value == "OPTIONS"):
+                continue
+            if not isinstance(value, ast.Dict):
+                continue
+            for opt_key, opt_value in zip(value.keys, value.values, strict=True):
+                if isinstance(opt_key, ast.Constant) and opt_key.value == "context_processors":
+                    results.extend(_extract_string_list(opt_value))
+    return results
 
 
 def edge_strings(path: str, blob: bytes) -> list | None:
@@ -262,16 +307,31 @@ class DjangoDynamicHints(DynamicHintExtractor):
                             self._installed_app_edges(rel_settings, app, repo_root, app_modules)
                         )
                     continue
-                # ROOT_URLCONF and MIDDLEWARE name modules.
-                for module in values:
-                    resolved = _module_to_path(module, repo_root)
+                if name == "ROOT_URLCONF":
+                    for module in values:
+                        resolved = _module_to_path(module, repo_root)
+                        if resolved:
+                            edges.append(
+                                DynamicEdge(
+                                    source=rel_settings,
+                                    target=resolved,
+                                    edge_type="dynamic_imports",
+                                    hint_source=self.name,
+                                )
+                            )
+                    continue
+                # MIDDLEWARE, AUTHENTICATION_BACKENDS and context_processors name
+                # modules or module members (a dotted class/function path).
+                for entry in values:
+                    resolved, names = _member_to_path(entry, repo_root)
                     if resolved:
                         edges.append(
                             DynamicEdge(
                                 source=rel_settings,
                                 target=resolved,
-                                edge_type="dynamic_imports",
+                                edge_type="dynamic_uses" if names else "dynamic_imports",
                                 hint_source=self.name,
+                                imported_names=names,
                             )
                         )
 

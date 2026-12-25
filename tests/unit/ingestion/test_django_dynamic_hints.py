@@ -191,3 +191,27 @@ def test_only_what_django_loads_counts_as_used(tmp_path: Path) -> None:
         ("proj/shop/admin.py", "OrderAdmin"),
         ("proj/shop/apps.py", "ShopConfig"),
     }
+
+
+def test_middleware_auth_backends_and_context_processors_link_to_modules(tmp_path: Path) -> None:
+    _write(tmp_path, "app/__init__.py")
+    _write(tmp_path, "app/middleware.py", "class TimingMiddleware:\n    pass\n")
+    _write(tmp_path, "app/backends.py", "class EmailBackend:\n    pass\n")
+    _write(tmp_path, "app/context_processors.py", "def site(request):\n    return {}\n")
+    _write(
+        tmp_path,
+        "settings.py",
+        """INSTALLED_APPS = ["app"]
+MIDDLEWARE = ["django.middleware.security.SecurityMiddleware", "app.middleware.TimingMiddleware"]
+AUTHENTICATION_BACKENDS = ["django.contrib.auth.backends.ModelBackend", "app.backends.EmailBackend"]
+TEMPLATES = [{
+    "BACKEND": "django.template.backends.django.DjangoTemplates",
+    "OPTIONS": {"context_processors": ["django.template.context_processors.request", "app.context_processors.site"]},
+}]
+""",
+    )
+    edges = _edges(tmp_path, "settings.py")
+    assert edges["app/middleware.py"] == ("dynamic_uses", ("TimingMiddleware",))
+    assert edges["app/backends.py"] == ("dynamic_uses", ("EmailBackend",))
+    assert edges["app/context_processors.py"] == ("dynamic_uses", ("site",))
+    assert not any("django" in target for target in edges)
